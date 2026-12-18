@@ -1,4 +1,4 @@
-name: PL-29 Governance & Bypass Audit
+name: PL-29 Governance and Bypass Audit
 
 on:
   schedule:
@@ -15,35 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run PL-29 protected-branch & admin bypass audit
+      - name: Run PL-29 protected-branch and admin bypass audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_AUDIT_TOKEN: ${{ secrets.ORG_AUDIT_TOKEN }}
         run: |
           if [ -n "${GH_AUDIT_TOKEN:-}" ]; then
-            python3 scripts/pl29-bypass-audit.py --org tinvex-io --days 30 --out pl29-governance-audit-report.json
+            python3 scripts/pl29-bypass-audit.py --org tinvex-io --days 30 --out pl29-governance-audit-report.json --summary-md "$GITHUB_STEP_SUMMARY"
           else
-            python3 scripts/pl29-bypass-audit.py --org tinvex-io --repo .github --days 30 --out pl29-governance-audit-report.json
+            python3 scripts/pl29-bypass-audit.py --org tinvex-io --repo .github --days 30 --out pl29-governance-audit-report.json --summary-md "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: Publish summary to GitHub Step Summary
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          r = json.load(open("pl29-governance-audit-report.json"))
-          print("## PL-29 Protected-Branch & Admin Bypass Audit")
-          print(f"- **Generated (UTC):** `{r['generated_at_utc']}`")
-          print(f"- **Repositories Audited:** `{r['repositories_audited']}`")
-          print(f"- **Flagged Admin-Bypass / Unreviewed Merges (30d):** `{r['total_flagged_merges']}`")
-          print("
-| Repository | Default Branch | Merged PRs Checked | Flagged Merges |")
-          print("|---|---|---|---|")
-          for item in r["results"]:
-              if item.get("archived"):
-                  print(f"| `{item['repository']}` | `{item.get('DefaultBranch')}` | Archived | 0 |")
-              else:
-                  print(f"| `{item['repository']}` | `{item['default_branch']}` | {item['merged_prs_checked']} | {len(item['bypass_or_unreviewed_merges'])} |")
-          PY
 
       - name: Upload audit report artifact
         uses: actions/upload-artifact@v4

@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""PL-29 s6.5 / s7 / s8 Protected-Branch & Admin Bypass Audit Script.
-
-Inspects recent merged pull requests and commits on canonical branches across tinvex-io
-repositories to detect any merge performed without an independent GitHub APPROVED review
-(i.e. via Repository Admin bypass under PL-29 s6.5) so the Chief Risk Officer (PCF-14)
-and Head of Compliance (PCF-12) can verify emergency-change authorisation and
-5-business-day regularisation.
-"""
+"""PL-29 s6.5 / s7 / s8 Protected-Branch & Admin Bypass Audit Script."""
 import argparse
 import datetime
 import json
@@ -34,7 +27,13 @@ def gh_get(path: str, token: str):
 def audit_repo(owner: str, repo_info: dict, token: str, lookback_days: int):
     name = repo_info["name"]
     if repo_info.get("archived"):
-        return {"repository": name, "archived": True, "DefaultBranch": repo_info.get("default_branch"), "bypass_or_unreviewed_merges": []}
+        return {
+            "repository": name,
+            "archived": True,
+            "default_branch": repo_info.get("default_branch"),
+            "merged_prs_checked": 0,
+            "bypass_or_unreviewed_merges": [],
+        }
     default_branch = repo_info["default_branch"]
     cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=lookback_days)).isoformat()
     prs = gh_get(f"repos/{owner}/{name}/pulls?state=closed&base={default_branch}&per_page=30", token)
@@ -61,7 +60,7 @@ def audit_repo(owner: str, repo_info: dict, token: str, lookback_days: int):
                 "merged_at": merged_at,
                 "html_url": pr["html_url"],
                 "independent_approvals": independent_approvals,
-                "audit_classification": "ADMIN_BYPASS_OR_SOLO_BOOTSTRAP_REQUIRES_LOG_CHECK",
+                "audit_classification": "ADMIN_BYPASS_OR_PRE_TEAM_SOLO_MERGE_REQUIRES_REGISTER_RECONCILIATION",
             })
     return {
         "repository": name,
@@ -76,8 +75,9 @@ def main():
     parser = argparse.ArgumentParser(description="PL-29 Protected-Branch & Admin Bypass Audit")
     parser.add_argument("--org", default="tinvex-io")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--repo", default=None, help="Single repo name when running with repo-scoped GITHUB_TOKEN")
+    parser.add_argument("--repo", default=None)
     parser.add_argument("--out", default="pl29-governance-audit-report.json")
+    parser.add_argument("--summary-md", default=None)
     args = parser.parse_args()
 
     token = os.environ.get("GH_AUDIT_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -102,7 +102,26 @@ def main():
     }
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
-    print(f"Wrote {args.out}: audited {len(results)} repo(s), flagged {report['total_flagged_merges']} merge(s) for CRO/Compliance log reconciliation.")
+
+    if args.summary_md:
+        lines = [
+            "## PL-29 Protected-Branch & Admin Bypass Audit",
+            f"- **Generated (UTC):** `{report['generated_at_utc']}`",
+            f"- **Repositories Audited:** `{report['repositories_audited']}`",
+            f"- **Flagged Admin-Bypass / Unreviewed Merges ({args.days}d):** `{report['total_flagged_merges']}`",
+            "",
+            "| Repository | Default Branch | Merged PRs Checked | Flagged Merges |",
+            "|---|---|---|---|",
+        ]
+        for item in results:
+            status = "Archived" if item.get("archived") else str(item["merged_prs_checked"])
+            lines.append(
+                f"| `{item['repository']}` | `{item['default_branch']}` | {status} | {len(item['bypass_or_unreviewed_merges'])} |"
+            )
+        with open(args.summary_md, "a", encoding="utf-8") as sf:
+            sf.write("\n".join(lines) + "\n")
+
+    print(f"Wrote {args.out}: audited {len(results)} repo(s), flagged {report['total_flagged_merges']} merge(s).")
 
 
 if __name__ == "__main__":
